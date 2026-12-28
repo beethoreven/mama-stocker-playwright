@@ -195,7 +195,8 @@ test('收盤表是空的時說查不到，不讓人以為自己打錯名稱', { 
 
 test('配息的網頁回「查詢過於頻繁」時說查不到，不說成沒有配息', { tag: '@DATA-6' }, async ({ bot }) => {
   const amy = await bot.member();
-  for (const year of ['115', '114']) {
+  // 去年的先試：讀到之後會留著用一天。
+  for (const year of ['114', '115']) {
     bot.outside.swap('個股配息', (page, { form }) => (form.get('year') === year ? '<html><body><center><h3>查詢過於頻繁，請稍後再試！</h3></center></body></html>' : page));
     for (const text of ['藍鯨電 利率', '藍鯨電 配息 3張']) expect(await amy.asks(text), `${year} 年：${text}`).toBe(UNAVAILABLE);
     bot.outside.up();
