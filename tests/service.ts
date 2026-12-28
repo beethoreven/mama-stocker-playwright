@@ -5,7 +5,10 @@
 // Outside 記下後端送出的每一個請求；案例可以讓某個網站斷線、不回應、換掉回答，或先扣住不回。
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,28 +20,28 @@ const BACKEND_DIR = resolve(REPO, process.env.BACKEND_DIR ?? '../router-backend'
 // ---------------------------------------------------------------- 後端的行程
 
 export class Backend {
-  /** 後端寫的紀錄。 */
-  log = '';
-  readonly #child: ChildProcess;
-  readonly #replies: AsyncIterator<string>;
+  readonly #server = net.createServer();
+  readonly #replies: Promise<AsyncIterator<string>>;
+  #socket!: net.Socket;
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor() {
-    // 這台電腦上的環境變數一律不帶進去，只留找得到程式需要的幾個。
-    const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG'].flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
-    this.#child = spawn(join(BACKEND_DIR, '.venv/bin/python'), [join(REPO, 'service/serve.py'), BACKEND_DIR], {
-      env: { ...env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', NO_PROXY: '*' },
-      stdio: ['pipe', 'pipe', 'pipe'],
+  /** start 收到控制用的埠，負責把後端叫起來。 */
+  constructor(readonly logFile: string, start: (control: number) => void) {
+    this.#replies = new Promise((ready) => {
+      this.#server.once('connection', (socket) => { this.#socket = socket; ready(createInterface({ input: socket })[Symbol.asyncIterator]()); });
     });
-    this.#child.stderr!.setEncoding('utf8').on('data', (text: string) => { this.log += text; });
-    this.#replies = createInterface({ input: this.#child.stdout! })[Symbol.asyncIterator]();
+    this.#server.listen(0, '127.0.0.1', () => start((this.#server.address() as net.AddressInfo).port));
   }
+
+  /** 後端到目前為止寫的紀錄。 */
+  get log(): string { return existsSync(this.logFile) ? readFileSync(this.logFile, 'utf8') : ''; }
 
   /** 一次只問一句，等到回答才問下一句。 */
   ask<T = Record<string, never>>(command: Record<string, unknown>): Promise<T> {
     const answer = this.#turn.then(async () => {
-      this.#child.stdin!.write(JSON.stringify(command) + '\n');
-      const { value, done } = await this.#replies.next();
+      const replies = await this.#replies;
+      this.#socket.write(JSON.stringify(command) + '\n');
+      const { value, done } = await replies.next();
       if (done) throw new Error(`後端的行程結束了：\n${this.log.slice(-2000)}`);
       const reply = JSON.parse(value);
       if (reply.error) throw new Error(`後端：${reply.error}\n${this.log.slice(-2000)}`);
@@ -50,21 +53,35 @@ export class Backend {
 
   /** 結束，並刪掉它的資料庫。 */
   async end(): Promise<void> {
-    if (this.#child.exitCode !== null) return;
-    const ended = new Promise((done) => this.#child.once('exit', done));
-    this.#child.stdin!.end();
+    await this.#replies;
+    const ended = new Promise((done) => this.#socket.once('close', done));
+    this.#socket.end();
     await ended;
+    this.#server.close();
   }
-
-  /** 還沒有開始用的，直接停掉。 */
-  discard(): void { this.#child.kill('SIGKILL'); }
 }
 
-/** 每個案例用一個全新的行程，互不影響。匯入套件要一兩秒，所以先備好下一個。 */
+/** 匯入套件要一兩秒，所以每個工作行程只匯入一次；每個案例再從它分岔出一個全新的後端，互不影響。 */
 export class Garage {
-  #next = new Backend();
-  take(): Backend { const backend = this.#next; this.#next = new Backend(); return backend; }
-  close(): void { this.#next.discard(); }
+  readonly #folder = mkdtempSync(join(tmpdir(), 'mama-stocker-backend-'));
+  readonly #python: ChildProcess;
+  #count = 0;
+
+  constructor() {
+    // 這台電腦上的環境變數一律不帶進去，只留找得到程式需要的幾個。
+    const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG'].flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
+    this.#python = spawn(join(BACKEND_DIR, '.venv/bin/python'), [join(REPO, 'service/serve.py'), BACKEND_DIR], {
+      env: { ...env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', NO_PROXY: '*', PGGSSENCMODE: 'disable', OBJC_DISABLE_INITIALIZE_FORK_SAFETY: 'YES' },
+      stdio: ['pipe', 'inherit', 'inherit'],
+    });
+  }
+
+  start(): Backend {
+    const log = join(this.#folder, `${this.#count += 1}.log`);
+    return new Backend(log, (control) => this.#python.stdin!.write(JSON.stringify({ control, log }) + '\n'));
+  }
+
+  close(): void { this.#python.stdin!.end(); rmSync(this.#folder, { recursive: true, force: true }); }
 }
 
 // ---------------------------------------------------------------- 外面的世界

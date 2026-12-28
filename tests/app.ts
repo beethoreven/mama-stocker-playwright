@@ -184,7 +184,7 @@ export const test = base.extend<Options & { bot: Bot }, { garage: Garage }>({
   startAt: ['2026-11-12T10:00', { option: true }],
   garage: [async ({}, use) => { const garage = new Garage(); await use(garage); garage.close(); }, { scope: 'worker' }],
   bot: async ({ garage, playwright, settings, startAt }, use, testInfo) => {
-    const bot = new Bot(garage.take(), playwright.request);
+    const bot = new Bot(garage.start(), playwright.request);
     try {
       await bot.open(settings, startAt);
       await use(bot);
