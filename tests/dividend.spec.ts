@@ -21,7 +21,8 @@ test('ETF 與不在官方表上的個股，用過去 365 天實際配的現金�
   const amy = await bot.member();
   // 過去 365 天配了 1.3，現價 20；超過一年的 0.9 與還沒除息的不算。
   expect(await amy.asks('測試高息 利率')).toBe('配息方式：三個月配\n預估年利率：6.5%');
-  // 1＋1＋1.1＋1.2＝4.3，現價 102.5。
+  // 1＋1＋1.1＋1.2＝4.3，現價 102.5。表上還有別的公司，只是沒有它。
+  bot.market.list(payer('9960', '別的公司', []));
   bot.stock(WHALE).yield = undefined;
   expect(await amy.asks('藍鯨電 利率')).toBe('配息方式：三個月配\n預估年利率：4.2%');
 });
