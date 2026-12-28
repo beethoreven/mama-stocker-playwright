@@ -1,0 +1,17 @@
+{
+  "name": "mama-stocker-playwright",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mama-stocker 的端對端測試：從 LINE 送來訊息，到 bot 回覆股價、利率、配息與走勢圖",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}
